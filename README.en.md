@@ -6,6 +6,8 @@
 
 Record a voice memo straight from the browser (nothing to install), get a link to share it, and have it **self-destruct** in ~1 hour. No login, no account.
 
+🔗 [Landing page](https://mauricioperera.github.io/wrangler-ephemeral-voicememo/)
+
 Sibling of [wrangler-ephemeral-chat](https://github.com/MauricioPerera/wrangler-ephemeral-chat), [wrangler-ephemeral-whiteboard](https://github.com/MauricioPerera/wrangler-ephemeral-whiteboard), [wrangler-ephemeral-airdrop](https://github.com/MauricioPerera/wrangler-ephemeral-airdrop), [wrangler-ephemeral-sandbox](https://github.com/MauricioPerera/wrangler-ephemeral-sandbox) and [wrangler-ephemeral-webhook](https://github.com/MauricioPerera/wrangler-ephemeral-webhook) — same temp account + Durable Object pattern, but for sending a quick voice note.
 
 ## How it works

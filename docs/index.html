@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ephemeral Voice Memo — un memo de voz que se autodestruye solo</title>
+<meta name="description" content="Grabá un mensaje de voz desde el navegador, compartilo con un link o QR, y que se autodestruya solo en ~1 hora. Se despliega en segundos con wrangler --temporary, sin login.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎙️</text></svg>">
+<style>
+  :root {
+    --bg: #0a0b12;
+    --text: #eef0ff;
+    --muted: #9aa0c0;
+    --primary: #dc2626;
+    --primary2: #db2777;
+    --accent: #facc15;
+    --card: rgba(255,255,255,0.045);
+    --border: rgba(255,255,255,0.09);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow-x: hidden;
+  }
+  #bg-canvas { position: fixed; inset: 0; z-index: 0; display: block; }
+  .content { position: relative; z-index: 1; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    backdrop-filter: blur(10px);
+    background: rgba(10,11,18,0.55);
+    border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .brand .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+  nav a.navlink { color: var(--muted); text-decoration: none; font-size: 13.5px; margin-left: 22px; }
+  nav a.navlink:hover { color: var(--text); }
+  .lang-switch { display: inline-flex; gap: 4px; margin-left: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 3px; vertical-align: middle; }
+  .lang-btn { border: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px; cursor: pointer; font-family: inherit; }
+  .lang-btn.active { background: linear-gradient(100deg, var(--primary), var(--primary2)); color: #0a0b12; }
+  @media (max-width: 700px) { nav .navlinks-desktop { display: none; } }
+
+  .hero {
+    min-height: 88vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+    padding: 100px 24px 60px;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 14px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--border);
+    font-size: 12.5px; color: var(--muted);
+    margin-bottom: 28px;
+  }
+  .eyebrow .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.25} }
+
+  h1.hero-title { font-size: clamp(38px, 7vw, 76px); line-height: 1.04; margin: 0 0 18px; font-weight: 800; letter-spacing: -0.02em; }
+  h1.hero-title .grad {
+    background: linear-gradient(100deg, var(--primary), var(--primary2) 55%, var(--accent));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero-sub { max-width: 640px; color: var(--muted); font-size: 17px; line-height: 1.6; margin: 0 0 36px; }
+  .cta-row { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 13px 24px; border-radius: 12px;
+    font-weight: 600; font-size: 14.5px; text-decoration: none;
+    border: 1px solid transparent;
+    transition: transform .15s ease, opacity .15s ease;
+  }
+  .btn:hover { transform: translateY(-2px); }
+  .btn-primary { background: linear-gradient(100deg, var(--primary), var(--primary2)); color: #0a0b12; }
+  .btn-ghost { background: var(--card); border-color: var(--border); color: var(--text); }
+
+  .countdown-chip {
+    margin-top: 44px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px; color: var(--accent);
+    background: var(--card); border: 1px solid var(--border);
+    padding: 10px 18px; border-radius: 999px;
+  }
+
+  section { padding: 90px 0; }
+  .section-head { text-align: center; max-width: 640px; margin: 0 auto 52px; }
+  .section-tag { color: var(--accent); font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 12px; }
+  .section-title { font-size: clamp(26px, 4vw, 38px); font-weight: 800; margin: 0 0 14px; letter-spacing: -0.01em; }
+  .section-sub { color: var(--muted); font-size: 15.5px; line-height: 1.65; }
+
+  .grid { display: grid; gap: 18px; }
+  .grid-3 { grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 820px) { .grid-3 { grid-template-columns: 1fr; } }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 26px; }
+  .card .icon { font-size: 26px; margin-bottom: 14px; display: block; }
+  .card h3 { margin: 0 0 8px; font-size: 16.5px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+  .steps { counter-reset: step; display: flex; flex-direction: column; gap: 0; max-width: 720px; margin: 0 auto; }
+  .step { counter-increment: step; display: flex; gap: 20px; padding: 24px 0; border-top: 1px solid var(--border); }
+  .step:last-child { border-bottom: 1px solid var(--border); }
+  .step::before {
+    content: counter(step); flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(135deg, var(--primary), var(--primary2)); color: #0a0b12; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; font-size: 14px;
+  }
+  .step h4 { margin: 3px 0 6px; font-size: 15.5px; }
+  .step p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+  .step code {
+    display: block; margin-top: 10px; background: #05060c; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    color: var(--accent); overflow-x: auto; white-space: pre;
+  }
+
+  .usecases { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .pill { background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 10px 18px; font-size: 13.5px; color: var(--text); }
+
+  .cta-band {
+    text-align: center;
+    background: linear-gradient(180deg, transparent, rgba(220,38,38,0.08));
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  footer { padding: 50px 0 70px; text-align: center; color: var(--muted); font-size: 13px; }
+  footer a { color: var(--muted); }
+  footer .foot-links { display: flex; gap: 18px; justify-content: center; margin-bottom: 18px; flex-wrap: wrap; }
+  footer .foot-links a { text-decoration: none; }
+  footer .foot-links a:hover { color: var(--text); }
+</style>
+</head>
+<body>
+
+<canvas id="bg-canvas"></canvas>
+
+<div class="content">
+  <nav>
+    <div class="wrap">
+      <div class="brand"><span class="dot"></span> Ephemeral Voice Memo</div>
+      <div>
+        <span class="navlinks-desktop">
+          <a class="navlink" href="#why" id="nav-why">Por qué</a>
+          <a class="navlink" href="#features" id="nav-features">Funcionalidades</a>
+          <a class="navlink" href="#how" id="nav-how">Cómo funciona</a>
+          <a class="navlink" href="https://github.com/MauricioPerera/wrangler-ephemeral-voicememo">GitHub</a>
+        </span>
+        <span class="lang-switch" id="lang-switch">
+          <button class="lang-btn" data-lang="es">ES</button>
+          <button class="lang-btn" data-lang="en">EN</button>
+          <button class="lang-btn" data-lang="pt">PT</button>
+        </span>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="eyebrow"><span class="pulse"></span> <span id="hero-eyebrow">Corre sobre cuentas temporales de Cloudflare</span></div>
+    <h1 class="hero-title" id="hero-title">Un memo de voz<br><span class="grad">que se autodestruye solo.</span></h1>
+    <p class="hero-sub" id="hero-sub">
+      Grabá un mensaje de voz directo desde el navegador — sin instalar nada, sin cuenta —
+      y compartilo con un link o QR. <code>wrangler deploy --temporary</code> lo levanta en segundos
+      y desaparece solo en ~1 hora.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="https://deploy.workers.cloudflare.com/?url=https://github.com/MauricioPerera/wrangler-ephemeral-voicememo" target="_blank" rel="noopener">🚀 Deploy to Cloudflare</a>
+      <a class="btn btn-ghost" href="https://github.com/MauricioPerera/wrangler-ephemeral-voicememo" target="_blank" rel="noopener" id="hero-cta-ghost">Ver código en GitHub</a>
+    </div>
+    <div class="countdown-chip" id="hero-countdown">⏳ se autodestruye en 59:59</div>
+  </header>
+
+  <section id="why">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="section-tag" id="why-tag">Por qué existe</div>
+        <h2 class="section-title" id="why-title">A veces es más rápido hablar que escribir</h2>
+        <p class="section-sub" id="why-sub">
+          Grabar y mandar un audio no debería requerir una app de mensajería instalada de los dos lados.
+          Acá es solo un link: quien lo recibe lo escucha directo en el navegador, sin cuenta, sin descargar nada,
+          y después de una hora no queda ni el archivo ni el link.
+        </p>
+      </div>
+      <div class="grid grid-3">
+        <div class="card">
+          <span class="icon">🎙️</span>
+          <h3 id="why-c1-h">Grabación nativa del navegador</h3>
+          <p id="why-c1-p">Usa la API <code>MediaRecorder</code> del propio navegador — el Worker jamás tiene acceso a tu micrófono, solo recibe el archivo ya grabado.</p>
+        </div>
+        <div class="card">
+          <span class="icon">⚡</span>
+          <h3 id="why-c2-h">Cero fricción</h3>
+          <p id="why-c2-p">Sin crear cuenta, sin login, sin instalar una app. Abrís el link, das permiso al micrófono, y grabás.</p>
+        </div>
+        <div class="card">
+          <span class="icon">🧹</span>
+          <h3 id="why-c3-h">Se limpia solo</h3>
+          <p id="why-c3-p">Nada que recordar borrar. Pasada la hora, Cloudflare elimina la cuenta temporal y el audio con ella.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="section-tag" id="feat-tag">Funcionalidades</div>
+        <h2 class="section-title" id="feat-title">Grabar, escuchar y compartir, sin vueltas</h2>
+        <p class="section-sub" id="feat-sub">Un Durable Object por memo, almacenamiento en SQLite por chunks, reproductor embebido.</p>
+      </div>
+      <div class="grid grid-3">
+        <div class="card"><span class="icon">👂</span><h3 id="feat-1-h">Vista previa antes de subir</h3><p id="feat-1-p">Escuchás la grabación y podés volver a grabar cuantas veces quieras antes de compartirla.</p></div>
+        <div class="card"><span class="icon">⏱️</span><h3 id="feat-2-h">Cronómetro en vivo</h3><p id="feat-2-p">Ves cuánto llevás grabado en tiempo real, sin depender de metadata del archivo.</p></div>
+        <div class="card"><span class="icon">🔗</span><h3 id="feat-3-h">Link + QR para compartir</h3><p id="feat-3-p">Mismo patrón que el airdrop de archivos — copiás el link o escaneás el QR.</p></div>
+        <div class="card"><span class="icon">▶️</span><h3 id="feat-4-h">Reproductor embebido</h3><p id="feat-4-p">Quien recibe el link escucha directo en la página, con botón de descarga aparte si lo necesita.</p></div>
+        <div class="card"><span class="icon">📊</span><h3 id="feat-5-h">Contador de reproducciones</h3><p id="feat-5-p">Sabés si ya lo escucharon, sin necesidad de preguntar.</p></div>
+        <div class="card"><span class="icon">🌐</span><h3 id="feat-6-h">Compatible con varios navegadores</h3><p id="feat-6-p">Detecta automáticamente el mejor formato soportado (Opus en Chrome/Firefox, AAC en Safari).</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="section-tag" id="how-tag">Cómo funciona</div>
+        <h2 class="section-title" id="how-title">De cero a compartir un audio en menos de un minuto</h2>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div>
+            <h4 id="how-1-h">Cloná el repo</h4>
+            <p id="how-1-p">No hace falta tener cuenta de Cloudflare ni estar logueado.</p>
+            <code>git clone https://github.com/MauricioPerera/wrangler-ephemeral-voicememo.git
+cd wrangler-ephemeral-voicememo && npm install</code>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h4 id="how-2-h">Desplegá con --temporary</h4>
+            <p id="how-2-p">Wrangler crea una cuenta desechable, despliega el Worker, y te da la URL pública.</p>
+            <code>npx wrangler deploy --temporary</code>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h4 id="how-3-h">Grabá y escuchá la vista previa</h4>
+            <p id="how-3-p">Tocá el botón de grabar, hablá, y tocalo de nuevo para parar. Escuchás antes de decidir subirlo.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h4 id="how-4-h">Compartí el link o el QR</h4>
+            <p id="how-4-p">Quien lo reciba lo escucha directo en el navegador. Nadie necesita cuenta ni instalar nada.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-band">
+    <div class="wrap section-head" style="margin-bottom:32px;">
+      <div class="section-tag" id="uc-tag">Casos de uso</div>
+      <h2 class="section-title" id="uc-title">¿Para qué sirve esto en la práctica?</h2>
+    </div>
+    <div class="wrap">
+      <div class="usecases">
+        <span class="pill" id="uc-1">Mandar una nota de voz sin depender de WhatsApp/Telegram</span>
+        <span class="pill" id="uc-2">Dejar feedback hablado sobre un diseño o documento</span>
+        <span class="pill" id="uc-3">Explicar algo rápido en vez de escribir un mail largo</span>
+        <span class="pill" id="uc-4">Compartir un audio con alguien que no tiene la misma app instalada</span>
+        <span class="pill" id="uc-5">Grabar una idea antes de que se te olvide</span>
+        <span class="pill" id="uc-6">Probar el patrón de grabación con MediaRecorder + Durable Objects</span>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot-links">
+        <a href="https://github.com/MauricioPerera/wrangler-ephemeral-voicememo" target="_blank" rel="noopener" id="foot-1">Repositorio</a>
+        <a href="https://github.com/MauricioPerera/wrangler-ephemeral-voicememo/blob/master/AGENTS.md" target="_blank" rel="noopener" id="foot-2">Guía para agentes</a>
+        <a href="https://developers.cloudflare.com/workers/platform/claim-deployments/" target="_blank" rel="noopener" id="foot-3">Docs: cuentas temporales</a>
+        <a href="https://developers.cloudflare.com/durable-objects/" target="_blank" rel="noopener" id="foot-4">Docs: Durable Objects</a>
+      </div>
+      <span id="foot-note">No afiliado con Cloudflare. Hecho con <code>wrangler deploy --temporary</code>.</span>
+    </div>
+  </footer>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+(function () {
+  var canvas = document.getElementById('bg-canvas');
+  var renderer, scene, camera, particles;
+  var mouseX = 0, mouseY = 0;
+  var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function init() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.z = 14;
+
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    var COUNT = window.innerWidth < 700 ? 260 : 620;
+    var positions = new Float32Array(COUNT * 3);
+    var speeds = new Float32Array(COUNT);
+    var colorChoices = [
+      new THREE.Color(0xdc2626),
+      new THREE.Color(0xdb2777),
+      new THREE.Color(0xfacc15),
+    ];
+    var colors = new Float32Array(COUNT * 3);
+
+    for (var i = 0; i < COUNT; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 34;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 20;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 20;
+      speeds[i] = 0.15 + Math.random() * 0.35;
+      var c = colorChoices[i % colorChoices.length];
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    var mat = new THREE.PointsMaterial({
+      size: 0.09, vertexColors: true, transparent: true, opacity: 0.85,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+
+    particles = new THREE.Points(geo, mat);
+    particles.userData.speeds = speeds;
+    scene.add(particles);
+
+    window.addEventListener('resize', onResize);
+    window.addEventListener('mousemove', onMouseMove);
+    animate();
+  }
+
+  function onResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function onMouseMove(e) {
+    mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
+    mouseY = (e.clientY / window.innerHeight - 0.5) * 2;
+  }
+
+  var clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    var t = clock.getElapsedTime();
+    var pos = particles.geometry.attributes.position;
+    var speeds = particles.userData.speeds;
+
+    for (var i = 0; i < pos.count; i++) {
+      var y = pos.getY(i);
+      y += speeds[i] * 0.01;
+      if (y > 10) y = -10;
+      pos.setY(i, y);
+    }
+    pos.needsUpdate = true;
+
+    particles.rotation.y = t * 0.02;
+    camera.position.x += (mouseX * 1.5 - camera.position.x) * 0.02;
+    camera.position.y += (-mouseY * 1.0 - camera.position.y) * 0.02;
+    camera.lookAt(scene.position);
+
+    renderer.render(scene, camera);
+  }
+
+  if (!reduceMotion && window.WebGLRenderingContext) {
+    try { init(); } catch (e) { canvas.style.display = 'none'; }
+  } else {
+    canvas.style.display = 'none';
+  }
+})();
+
+window.__countdownPrefix = '⏳ se autodestruye en ';
+(function () {
+  var el = document.getElementById('hero-countdown');
+  var total = 60 * 60;
+  var remaining = total;
+  setInterval(function () {
+    remaining = remaining > 0 ? remaining - 1 : total;
+    var m = Math.floor(remaining / 60);
+    var s = remaining % 60;
+    el.textContent = window.__countdownPrefix + m + ':' + String(s).padStart(2, '0');
+  }, 1000);
+})();
+</script>
+
+<script>
+var I18N = {
+  es: {
+    'nav-why': 'Por qué', 'nav-features': 'Funcionalidades', 'nav-how': 'Cómo funciona',
+    'hero-eyebrow': 'Corre sobre cuentas temporales de Cloudflare',
+    'hero-title': 'Un memo de voz<br><span class="grad">que se autodestruye solo.</span>',
+    'hero-sub': 'Grabá un mensaje de voz directo desde el navegador — sin instalar nada, sin cuenta — y compartilo con un link o QR. <code>wrangler deploy --temporary</code> lo levanta en segundos y desaparece solo en ~1 hora.',
+    'hero-cta-ghost': 'Ver código en GitHub',
+    'countdown-prefix': '⏳ se autodestruye en ',
+    'why-tag': 'Por qué existe',
+    'why-title': 'A veces es más rápido hablar que escribir',
+    'why-sub': 'Grabar y mandar un audio no debería requerir una app de mensajería instalada de los dos lados. Acá es solo un link: quien lo recibe lo escucha directo en el navegador, sin cuenta, sin descargar nada, y después de una hora no queda ni el archivo ni el link.',
+    'why-c1-h': 'Grabación nativa del navegador', 'why-c1-p': 'Usa la API <code>MediaRecorder</code> del propio navegador — el Worker jamás tiene acceso a tu micrófono, solo recibe el archivo ya grabado.',
+    'why-c2-h': 'Cero fricción', 'why-c2-p': 'Sin crear cuenta, sin login, sin instalar una app. Abrís el link, das permiso al micrófono, y grabás.',
+    'why-c3-h': 'Se limpia solo', 'why-c3-p': 'Nada que recordar borrar. Pasada la hora, Cloudflare elimina la cuenta temporal y el audio con ella.',
+    'feat-tag': 'Funcionalidades',
+    'feat-title': 'Grabar, escuchar y compartir, sin vueltas',
+    'feat-sub': 'Un Durable Object por memo, almacenamiento en SQLite por chunks, reproductor embebido.',
+    'feat-1-h': 'Vista previa antes de subir', 'feat-1-p': 'Escuchás la grabación y podés volver a grabar cuantas veces quieras antes de compartirla.',
+    'feat-2-h': 'Cronómetro en vivo', 'feat-2-p': 'Ves cuánto llevás grabado en tiempo real, sin depender de metadata del archivo.',
+    'feat-3-h': 'Link + QR para compartir', 'feat-3-p': 'Mismo patrón que el airdrop de archivos — copiás el link o escaneás el QR.',
+    'feat-4-h': 'Reproductor embebido', 'feat-4-p': 'Quien recibe el link escucha directo en la página, con botón de descarga aparte si lo necesita.',
+    'feat-5-h': 'Contador de reproducciones', 'feat-5-p': 'Sabés si ya lo escucharon, sin necesidad de preguntar.',
+    'feat-6-h': 'Compatible con varios navegadores', 'feat-6-p': 'Detecta automáticamente el mejor formato soportado (Opus en Chrome/Firefox, AAC en Safari).',
+    'how-tag': 'Cómo funciona',
+    'how-title': 'De cero a compartir un audio en menos de un minuto',
+    'how-1-h': 'Cloná el repo', 'how-1-p': 'No hace falta tener cuenta de Cloudflare ni estar logueado.',
+    'how-2-h': 'Desplegá con --temporary', 'how-2-p': 'Wrangler crea una cuenta desechable, despliega el Worker, y te da la URL pública.',
+    'how-3-h': 'Grabá y escuchá la vista previa', 'how-3-p': 'Tocá el botón de grabar, hablá, y tocalo de nuevo para parar. Escuchás antes de decidir subirlo.',
+    'how-4-h': 'Compartí el link o el QR', 'how-4-p': 'Quien lo reciba lo escucha directo en el navegador. Nadie necesita cuenta ni instalar nada.',
+    'uc-tag': 'Casos de uso',
+    'uc-title': '¿Para qué sirve esto en la práctica?',
+    'uc-1': 'Mandar una nota de voz sin depender de WhatsApp/Telegram', 'uc-2': 'Dejar feedback hablado sobre un diseño o documento', 'uc-3': 'Explicar algo rápido en vez de escribir un mail largo',
+    'uc-4': 'Compartir un audio con alguien que no tiene la misma app instalada', 'uc-5': 'Grabar una idea antes de que se te olvide', 'uc-6': 'Probar el patrón de grabación con MediaRecorder + Durable Objects',
+    'foot-1': 'Repositorio', 'foot-2': 'Guía para agentes', 'foot-3': 'Docs: cuentas temporales', 'foot-4': 'Docs: Durable Objects',
+    'foot-note': 'No afiliado con Cloudflare. Hecho con <code>wrangler deploy --temporary</code>.',
+  },
+  en: {
+    'nav-why': 'Why', 'nav-features': 'Features', 'nav-how': 'How it works',
+    'hero-eyebrow': 'Runs on Cloudflare temporary accounts',
+    'hero-title': 'A voice memo<br><span class="grad">that self-destructs.</span>',
+    'hero-sub': 'Record a voice message right from the browser — nothing to install, no account — and share it with a link or QR. <code>wrangler deploy --temporary</code> spins it up in seconds and it disappears on its own in ~1 hour.',
+    'hero-cta-ghost': 'View code on GitHub',
+    'countdown-prefix': '⏳ self-destructs in ',
+    'why-tag': 'Why it exists',
+    'why-title': 'Sometimes talking is faster than typing',
+    'why-sub': 'Recording and sending a voice note shouldn\'t require a messaging app installed on both ends. Here it\'s just a link: whoever gets it listens right in the browser, no account, nothing to download, and after an hour neither the file nor the link exists anymore.',
+    'why-c1-h': 'Native browser recording', 'why-c1-p': 'Uses the browser\'s own <code>MediaRecorder</code> API — the Worker never has access to your microphone, it only receives the already-recorded file.',
+    'why-c2-h': 'Zero friction', 'why-c2-p': 'No account, no login, no app to install. Open the link, grant mic permission, and record.',
+    'why-c3-h': 'Cleans up on its own', 'why-c3-p': 'Nothing to remember to delete. After the hour, Cloudflare removes the temporary account and the audio along with it.',
+    'feat-tag': 'Features',
+    'feat-title': 'Record, listen, and share — no fuss',
+    'feat-sub': 'One Durable Object per memo, chunked SQLite storage, embedded player.',
+    'feat-1-h': 'Preview before uploading', 'feat-1-p': 'Listen to the recording and re-record as many times as you want before sharing it.',
+    'feat-2-h': 'Live timer', 'feat-2-p': 'See how long you\'ve been recording in real time, without relying on file metadata.',
+    'feat-3-h': 'Link + QR to share', 'feat-3-p': 'Same pattern as the file airdrop tool — copy the link or scan the QR.',
+    'feat-4-h': 'Embedded player', 'feat-4-p': 'Whoever gets the link listens right on the page, with a separate download button if they need it.',
+    'feat-5-h': 'Play counter', 'feat-5-p': 'You know if it\'s been listened to, no need to ask.',
+    'feat-6-h': 'Cross-browser support', 'feat-6-p': 'Automatically detects the best supported format (Opus on Chrome/Firefox, AAC on Safari).',
+    'how-tag': 'How it works',
+    'how-title': 'From zero to sharing an audio clip in under a minute',
+    'how-1-h': 'Clone the repo', 'how-1-p': 'No Cloudflare account or login needed.',
+    'how-2-h': 'Deploy with --temporary', 'how-2-p': 'Wrangler creates a disposable account, deploys the Worker, and gives you the public URL.',
+    'how-3-h': 'Record and preview it', 'how-3-p': 'Tap the record button, talk, and tap it again to stop. Listen before deciding to upload.',
+    'how-4-h': 'Share the link or QR', 'how-4-p': 'Whoever gets it listens right in the browser. No one needs an account or to install anything.',
+    'uc-tag': 'Use cases',
+    'uc-title': 'What is this actually good for?',
+    'uc-1': 'Send a voice note without relying on WhatsApp/Telegram', 'uc-2': 'Leave spoken feedback on a design or document', 'uc-3': 'Explain something quickly instead of writing a long email',
+    'uc-4': 'Share an audio clip with someone who doesn\'t have the same app installed', 'uc-5': 'Record an idea before you forget it', 'uc-6': 'Try the MediaRecorder + Durable Objects recording pattern',
+    'foot-1': 'Repository', 'foot-2': 'Agent guide', 'foot-3': 'Docs: temporary accounts', 'foot-4': 'Docs: Durable Objects',
+    'foot-note': 'Not affiliated with Cloudflare. Built with <code>wrangler deploy --temporary</code>.',
+  },
+  pt: {
+    'nav-why': 'Por quê', 'nav-features': 'Funcionalidades', 'nav-how': 'Como funciona',
+    'hero-eyebrow': 'Roda sobre contas temporárias da Cloudflare',
+    'hero-title': 'Um memo de voz<br><span class="grad">que se autodestrói sozinho.</span>',
+    'hero-sub': 'Grave uma mensagem de voz direto do navegador — sem instalar nada, sem conta — e compartilhe com um link ou QR. <code>wrangler deploy --temporary</code> sobe tudo em segundos e desaparece sozinho em ~1 hora.',
+    'hero-cta-ghost': 'Ver código no GitHub',
+    'countdown-prefix': '⏳ se autodestrói em ',
+    'why-tag': 'Por que existe',
+    'why-title': 'Às vezes falar é mais rápido que escrever',
+    'why-sub': 'Gravar e mandar um áudio não deveria exigir um app de mensagens instalado dos dois lados. Aqui é só um link: quem recebe ouve direto no navegador, sem conta, sem baixar nada, e depois de uma hora nem o arquivo nem o link existem mais.',
+    'why-c1-h': 'Gravação nativa do navegador', 'why-c1-p': 'Usa a API <code>MediaRecorder</code> do próprio navegador — o Worker nunca tem acesso ao seu microfone, só recebe o arquivo já gravado.',
+    'why-c2-h': 'Zero fricção', 'why-c2-p': 'Sem criar conta, sem login, sem instalar um app. Abre o link, dá permissão ao microfone, e grava.',
+    'why-c3-h': 'Se limpa sozinho', 'why-c3-p': 'Nada para lembrar de apagar. Passada a hora, a Cloudflare remove a conta temporária e o áudio junto.',
+    'feat-tag': 'Funcionalidades',
+    'feat-title': 'Gravar, ouvir e compartilhar, sem complicação',
+    'feat-sub': 'Um Durable Object por memo, armazenamento em SQLite por chunks, player embutido.',
+    'feat-1-h': 'Prévia antes de enviar', 'feat-1-p': 'Ouça a gravação e regrave quantas vezes quiser antes de compartilhar.',
+    'feat-2-h': 'Cronômetro ao vivo', 'feat-2-p': 'Veja quanto tempo já gravou em tempo real, sem depender de metadados do arquivo.',
+    'feat-3-h': 'Link + QR para compartilhar', 'feat-3-p': 'Mesmo padrão do airdrop de arquivos — copie o link ou escaneie o QR.',
+    'feat-4-h': 'Player embutido', 'feat-4-p': 'Quem recebe o link ouve direto na página, com botão de download separado se precisar.',
+    'feat-5-h': 'Contador de reproduções', 'feat-5-p': 'Você sabe se já ouviram, sem precisar perguntar.',
+    'feat-6-h': 'Compatível com vários navegadores', 'feat-6-p': 'Detecta automaticamente o melhor formato suportado (Opus no Chrome/Firefox, AAC no Safari).',
+    'how-tag': 'Como funciona',
+    'how-title': 'Do zero a compartilhar um áudio em menos de um minuto',
+    'how-1-h': 'Clone o repositório', 'how-1-p': 'Não precisa de conta da Cloudflare nem estar logado.',
+    'how-2-h': 'Implante com --temporary', 'how-2-p': 'O Wrangler cria uma conta descartável, implanta o Worker, e te dá a URL pública.',
+    'how-3-h': 'Grave e ouça a prévia', 'how-3-p': 'Toque no botão de gravar, fale, e toque de novo para parar. Ouça antes de decidir enviar.',
+    'how-4-h': 'Compartilhe o link ou o QR', 'how-4-p': 'Quem recebe ouve direto no navegador. Ninguém precisa de conta nem instalar nada.',
+    'uc-tag': 'Casos de uso',
+    'uc-title': 'Para que isso serve na prática?',
+    'uc-1': 'Mandar uma nota de voz sem depender do WhatsApp/Telegram', 'uc-2': 'Deixar feedback falado sobre um design ou documento', 'uc-3': 'Explicar algo rápido em vez de escrever um e-mail longo',
+    'uc-4': 'Compartilhar um áudio com alguém que não tem o mesmo app instalado', 'uc-5': 'Gravar uma ideia antes de esquecer', 'uc-6': 'Testar o padrão de gravação com MediaRecorder + Durable Objects',
+    'foot-1': 'Repositório', 'foot-2': 'Guia para agentes', 'foot-3': 'Docs: contas temporárias', 'foot-4': 'Docs: Durable Objects',
+    'foot-note': 'Não afiliado à Cloudflare. Feito com <code>wrangler deploy --temporary</code>.',
+  },
+};
+
+(function () {
+  function applyLang(lang) {
+    var dict = I18N[lang] || I18N.es;
+    Object.keys(dict).forEach(function (id) {
+      if (id === 'countdown-prefix') {
+        window.__countdownPrefix = dict[id];
+        return;
+      }
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = dict[id];
+    });
+    document.documentElement.lang = lang;
+    document.querySelectorAll('.lang-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.lang === lang);
+    });
+    localStorage.setItem('lang', lang);
+  }
+
+  function detectLang() {
+    var saved = localStorage.getItem('lang');
+    if (saved && I18N[saved]) return saved;
+    var nav = (navigator.language || 'es').toLowerCase();
+    if (nav.indexOf('en') === 0) return 'en';
+    if (nav.indexOf('pt') === 0) return 'pt';
+    return 'es';
+  }
+
+  document.querySelectorAll('.lang-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { applyLang(btn.dataset.lang); });
+  });
+
+  applyLang(detectLang());
+})();
+</script>
+
+</body>
+</html>

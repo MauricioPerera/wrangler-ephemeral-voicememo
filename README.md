@@ -6,6 +6,8 @@
 
 Grabá un mensaje de voz desde el navegador (sin instalar nada), obtené un link para compartirlo, y que se **autodestruya solo** en ~1 hora. Sin login, sin cuenta.
 
+🔗 [Landing page](https://mauricioperera.github.io/wrangler-ephemeral-voicememo/)
+
 Hermano de [wrangler-ephemeral-chat](https://github.com/MauricioPerera/wrangler-ephemeral-chat), [wrangler-ephemeral-whiteboard](https://github.com/MauricioPerera/wrangler-ephemeral-whiteboard), [wrangler-ephemeral-airdrop](https://github.com/MauricioPerera/wrangler-ephemeral-airdrop), [wrangler-ephemeral-sandbox](https://github.com/MauricioPerera/wrangler-ephemeral-sandbox) y [wrangler-ephemeral-webhook](https://github.com/MauricioPerera/wrangler-ephemeral-webhook) — mismo patrón de cuenta temporal + Durable Object, pero para mandar un audio rápido.
 
 ## Cómo funciona
